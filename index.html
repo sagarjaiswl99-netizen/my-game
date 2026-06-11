@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+</head>
+<body>
+    <!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Neon Snake</title>
+<style>
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; background: #0a0a12;
+    font-family: 'Courier New', monospace; color: #0f0;
+  }
+  #hud { display: flex; gap: 40px; margin-bottom: 12px; font-size: 20px; text-shadow: 0 0 8px #0f0; }
+  #modifier { height: 24px; margin-bottom: 8px; font-size: 16px; color: #ff0; text-shadow: 0 0 10px #ff0; }
+  #wrap { position: relative; }
+  canvas { background: #05050c; border: 2px solid #0f04; box-shadow: 0 0 30px #0f03; display: block; }
+  #gameover {
+    position: absolute; inset: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; background: rgba(5,5,12,0.85);
+  }
+  #gameover h1 { color: #f33; text-shadow: 0 0 20px #f33; font-size: 48px; margin: 0 0 10px; }
+  #gameover p { font-size: 24px; margin: 6px 0; }
+  #restart {
+    margin-top: 20px; padding: 12px 32px; font-size: 20px; font-family: inherit;
+    background: transparent; color: #0f0; border: 2px solid #0f0; cursor: pointer;
+    text-shadow: 0 0 8px #0f0; box-shadow: 0 0 12px #0f05; transition: all .2s;
+  }
+  #restart:hover { background: #0f0; color: #000; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <span>SCORE: <span id="score">0</span></span>
+  <span>HIGH: <span id="high">0</span></span>
+</div>
+<div id="modifier"></div>
+<div id="wrap">
+  <canvas id="game" width="600" height="600"></canvas>
+  <div id="gameover">
+    <h1>GAME OVER</h1>
+    <p>Final Score: <span id="finalScore">0</span></p>
+    <p id="newHigh" style="color:#ff0; display:none;">★ NEW HIGH SCORE ★</p>
+    <button id="restart">RESTART</button>
+  </div>
+</div>
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const CELL = 24, COLS = 25, ROWS = 25;
+  const scoreEl = document.getElementById('score');
+  const highEl = document.getElementById('high');
+  const modEl = document.getElementById('modifier');
+  const overEl = document.getElementById('gameover');
+  const finalEl = document.getElementById('finalScore');
+  const newHighEl = document.getElementById('newHigh');
+
+  let snake, dir, inputQueue, food, bonusFood, score, highScore, alive;
+  let baseInterval, speedBurst, reversed, modTimer, modName, lastMilestone;
+  let particles = [], flash = 0, hue = 100, acc = 0, lastTime = 0;
+
+  highScore = +(localStorage.getItem('snakeHigh') || 0);
+  highEl.textContent = highScore;
+
+  function reset() {
+    snake = [{x:12,y:12},{x:11,y:12},{x:10,y:12}];
+    dir = {x:1,y:0};
+    inputQueue = [];
+    score = 0; alive = true;
+    baseInterval = 130; speedBurst = false; reversed = false;
+    modTimer = 0; modName = ''; lastMilestone = 0;
+    bonusFood = null; particles = []; flash = 0; acc = 0;
+    scoreEl.textContent = 0;
+    modEl.textContent = '';
+    overEl.style.display = 'none';
+    newHighEl.style.display = 'none';
+    spawnFood();
+  }
+
+  function spawnFood() {
+    do {
+      food = {x: Math.floor(Math.random()*COLS), y: Math.floor(Math.random()*ROWS)};
+    } while (snake.some(s => s.x===food.x && s.y===food.y));
+  }
+
+  function spawnBonus() {
+    let p;
+    do {
+      p = {x: Math.floor(Math.random()*COLS), y: Math.floor(Math.random()*ROWS)};
+    } while (snake.some(s => s.x===p.x && s.y===p.y) || (p.x===food.x && p.y===food.y));
+    bonusFood = {...p, ttl: 6000};
+  }
+
+  const KEYS = {
+    ArrowUp:{x:0,y:-1}, ArrowDown:{x:0,y:1}, ArrowLeft:{x:-1,y:0}, ArrowRight:{x:1,y:0},
+    w:{x:0,y:-1}, s:{x:0,y:1}, a:{x:-1,y:0}, d:{x:1,y:0},
+    W:{x:0,y:-1}, S:{x:0,y:1}, A:{x:-1,y:0}, D:{x:1,y:0}
+  };
+
+  document.addEventListener('keydown', e => {
+    const k = KEYS[e.key];
+    if (!k) return;
+    e.preventDefault();
+    let d = reversed ? {x:-k.x, y:-k.y} : k;
+    inputQueue.push(d);
+  });
+
+  function activateModifier() {
+    const mods = ['REVERSE CONTROLS!', 'SPEED BURST!', 'BONUS FOOD!', 'SNAKE SHRUNK!'];
+    const pick = Math.floor(Math.random()*4);
+    modName = mods[pick];
+    modTimer = 5000;
+    reversed = false; speedBurst = false;
+    if (pick === 0) reversed = true;
+    else if (pick === 1) speedBurst = true;
+    else if (pick === 2) { spawnBonus(); modTimer = 0; }
+    else { snake = snake.slice(0, Math.max(3, snake.length - 4)); modTimer = 1500; }
+    modEl.textContent = '⚡ ' + modName;
+  }
+
+  function eat(points) {
+    score += points;
+    scoreEl.textContent = score;
+    flash = 1;
+    baseInterval = Math.max(50, 130 - Math.floor(score/5)*8);
+    if (Math.floor(score/10) > lastMilestone) {
+      lastMilestone = Math.floor(score/10);
+      activateModifier();
+    }
+  }
+
+  function die() {
+    alive = false;
+    const head = snake[0];
+    for (let i = 0; i < 60; i++) {
+      const a = Math.random()*Math.PI*2, sp = 1 + Math.random()*5;
+      particles.push({
+        x: head.x*CELL+CELL/2, y: head.y*CELL+CELL/2,
+        vx: Math.cos(a)*sp, vy: Math.sin(a)*sp,
+        life: 1, hue: 100 + Math.random()*60
+      });
+    }
+    if (score > highScore) {
+      highScore = score;
+      localStorage.setItem('snakeHigh', highScore);
+      highEl.textContent = highScore;
+      newHighEl.style.display = 'block';
+    }
+    finalEl.textContent = score;
+    setTimeout(() => overEl.style.display = 'flex', 900);
+  }
+
+  function step() {
+    while (inputQueue.length) {
+      const d = inputQueue.shift();
+      if (d.x !== -dir.x || d.y !== -dir.y) { dir = d; break; }
+    }
+    const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
+    if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS ||
+        snake.some(s => s.x===head.x && s.y===head.y)) { die(); return; }
+    snake.unshift(head);
+    if (head.x === food.x && head.y === food.y) {
+      eat(1); spawnFood();
+    } else if (bonusFood && head.x === bonusFood.x && head.y === bonusFood.y) {
+      eat(5); bonusFood = null;
+    } else {
+      snake.pop();
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, 600, 600);
+    // grid
+    ctx.strokeStyle = 'rgba(0,255,100,0.05)';
+    for (let i = 0; i <= COLS; i++) {
+      ctx.beginPath(); ctx.moveTo(i*CELL,0); ctx.lineTo(i*CELL,600); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0,i*CELL); ctx.lineTo(600,i*CELL); ctx.stroke();
+    }
+    // food
+    ctx.shadowBlur = 18; ctx.shadowColor = '#f33'; ctx.fillStyle = '#f33';
+    ctx.beginPath();
+    ctx.arc(food.x*CELL+CELL/2, food.y*CELL+CELL/2, CELL/2-4, 0, Math.PI*2);
+    ctx.fill();
+    // bonus food (pulsing gold)
+    if (bonusFood) {
+      const pulse = 1 + Math.sin(Date.now()/100)*0.2;
+      ctx.shadowColor = '#fc0'; ctx.fillStyle = '#fc0';
+      ctx.beginPath();
+      ctx.arc(bonusFood.x*CELL+CELL/2, bonusFood.y*CELL+CELL/2, (CELL/2-3)*pulse, 0, Math.PI*2);
+      ctx.fill();
+    }
+    // snake with shifting gradient
+    if (alive) {
+      snake.forEach((s, i) => {
+        const h = (hue + i*6) % 360;
+        const light = 55 - Math.min(25, i*1.2);
+        ctx.shadowBlur = i === 0 ? 22 : 12;
+        ctx.shadowColor = `hsl(${h},100%,60%)`;
+        ctx.fillStyle = `hsl(${h},100%,${light}%)`;
+        const pad = i === 0 ? 1 : 2;
+        ctx.fillRect(s.x*CELL+pad, s.y*CELL+pad, CELL-pad*2, CELL-pad*2);
+      });
+    }
+    ctx.shadowBlur = 0;
+    // particles
+    particles.forEach(p => {
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = `hsl(${p.hue},100%,60%)`;
+      ctx.fillRect(p.x-3, p.y-3, 6, 6);
+    });
+    ctx.globalAlpha = 1;
+    // eat flash
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${flash*0.25})`;
+      ctx.fillRect(0, 0, 600, 600);
+    }
+  }
+
+  function loop(t) {
+    const dt = t - lastTime; lastTime = t;
+    hue = (hue + dt*0.06) % 360;
+    if (flash > 0) flash = Math.max(0, flash - dt/200);
+    if (modTimer > 0) {
+      modTimer -= dt;
+      if (modTimer <= 0) { reversed = false; speedBurst = false; modEl.textContent = ''; }
+    }
+    if (bonusFood) {
+      bonusFood.ttl -= dt;
+      if (bonusFood.ttl <= 0) { bonusFood = null; modEl.textContent = ''; }
+    }
+    particles.forEach(p => {
+      p.x += p.vx; p.y += p.vy; p.vy += 0.08; p.life -= dt/1200;
+    });
+    particles = particles.filter(p => p.life > 0);
+    if (alive) {
+      acc += dt;
+      const interval = speedBurst ? baseInterval*0.5 : baseInterval;
+      while (acc >= interval && alive) { acc -= interval; step(); }
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  document.getElementById('restart').addEventListener('click', reset);
+  reset();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
+
+</body>
+</html>
